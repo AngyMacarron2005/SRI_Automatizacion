@@ -24,11 +24,24 @@ def subir_a_odoo():
         return
         
     with open(config_file, "r", encoding="utf-8") as f:
-        archivo_zip = f.read().strip()
+        ruta_config = f.read().strip()
         
-    if not os.path.exists(archivo_zip):
-        messagebox.showerror("Error Odoo", f"No se encontró el archivo ZIP en la ruta:\n{archivo_zip}")
+    if not os.path.exists(ruta_config):
+        messagebox.showerror("Error Odoo", f"No se encontró el archivo ZIP en la ruta:\n{ruta_config}")
         return
+
+    # Detectar todos los archivos .zip descargados en la misma carpeta
+    carpeta_descargas = Path(ruta_config).parent
+    archivos_zip = sorted(
+        [p for p in carpeta_descargas.glob("*.zip") if p.is_file()],
+        key=lambda p: p.stat().st_mtime
+    )
+    
+    if not archivos_zip:
+        archivos_zip = [Path(ruta_config)]
+
+    total_archivos = len(archivos_zip)
+    print(f"[Odoo] Se detectaron {total_archivos} archivo(s) ZIP para subir.")
 
     with sync_playwright() as p:
         try:
@@ -44,43 +57,69 @@ def subir_a_odoo():
                 wait_until="domcontentloaded"
             )
             
-            # Buscamos específicamente el menú que está VISIBLE en la barra superior
             menu_comprobantes = page.locator("a.dropdown-toggle:visible:has-text('Comprobantes Electrónicos')").first
             menu_comprobantes.wait_for(state="visible", timeout=20000)
             time.sleep(1)
+
+            # 2. Recorrer cada archivo ZIP detectado y subirlo uno por uno
+            for indice, archivo_actual in enumerate(archivos_zip, start=1):
+                nombre_actual = archivo_actual.name
+                print(f"[Odoo] ({indice}/{total_archivos}) Subiendo archivo: {nombre_actual}")
+                
+                # Clic en Comprobantes Electrónicos
+                menu_comprobantes.wait_for(state="visible", timeout=15000)
+                menu_comprobantes.click()
+                time.sleep(1)
+                
+                # Clic en Cargar ZIP Compr Electronicos
+                opcion_zip = page.locator("a:visible:has-text('Cargar ZIP')").first
+                opcion_zip.wait_for(state="visible", timeout=5000)
+                opcion_zip.click()
+                
+                # Adjuntar el archivo ZIP actual en el input nativo de Odoo
+                input_odoo = page.locator("input.o_form_input_file[name='ufile']").last
+                input_odoo.wait_for(state="attached", timeout=10000)
+                time.sleep(1)
+                
+                input_odoo.set_input_files(str(archivo_actual))
+                time.sleep(3)
+                
+                # Clic en el botón Importar
+                btn_importar = page.locator("div.modal-content:visible button:has-text('Importar')").last
+                btn_importar.wait_for(state="visible", timeout=5000)
+                btn_importar.click()
+                
+                # Esperar a que termine de procesar la importación en Odoo
+                time.sleep(4)
+                
+                # Si todavía quedan más archivos por subir, avisar cuál sigue
+                if indice < total_archivos:
+                    siguiente_nombre = archivos_zip[indice].name
+                    messagebox.showinfo(
+                        "Odoo - Siguiente Archivo",
+                        f"Se subió el archivo '{nombre_actual}' ({indice} de {total_archivos}).\n\n"
+                        f"Ahora se subirá el siguiente archivo: '{siguiente_nombre}'."
+                    )
+
+            # 3. Quitar todos los filtros y agrupaciones de la barra de búsqueda al finalizar todo
+            print("[Odoo] Limpiando filtros de la barra de búsqueda...")
+            while page.locator(".o_searchview .o_facet_remove:visible").count() > 0:
+                page.locator(".o_searchview .o_facet_remove:visible").first.click()
+                time.sleep(0.5)
             
-            # 2. Clic en Comprobantes Electrónicos
-            print("[Odoo] Abriendo menú Comprobantes Electrónicos...")
-            menu_comprobantes.click()
-            time.sleep(1)
-            
-            # 3. Clic en Cargar ZIP Compr Electronicos
-            print("[Odoo] Abriendo ventana de carga ZIP...")
-            opcion_zip = page.locator("a:visible:has-text('Cargar ZIP')").first
-            opcion_zip.wait_for(state="visible", timeout=5000)
-            opcion_zip.click()
-            
-            # Esperamos a que aparezca el input exacto de Odoo en la ventana emergente
-            input_odoo = page.locator("input.o_form_input_file[name='ufile']").last
-            input_odoo.wait_for(state="attached", timeout=10000)
-            time.sleep(1)
-            
-            # 4. Cargar el archivo ZIP directamente en el input nativo de Odoo
-            print(f"[Odoo] Adjuntando archivo ZIP: {archivo_zip}")
-            input_odoo.set_input_files(str(archivo_zip))
-            
-            # Esperamos a que Odoo lea el archivo y actualice el campo de texto en pantalla
-            time.sleep(3)
-            
-            # 5. Clic en el botón Importar de la ventana emergente
-            print("[Odoo] Haciendo clic en Importar...")
-            btn_importar = page.locator("div.modal-content:visible button:has-text('Importar')").last
-            btn_importar.wait_for(state="visible", timeout=5000)
-            btn_importar.click()
-            
-            time.sleep(5)
-            messagebox.showinfo("Odoo", "¡El archivo ZIP se ha subido e importado en Odoo con éxito!")
-            print("¡Proceso de subida a Odoo finalizado con éxito!")
+            # 4. Mensaje final
+            if total_archivos == 1:
+                messagebox.showinfo(
+                    "Odoo - Finalizado",
+                    f"Se subió el archivo '{archivos_zip[0].name}' correctamente. Fin."
+                )
+            else:
+                messagebox.showinfo(
+                    "Odoo - Finalizado",
+                    f"Se subieron la cantidad de {total_archivos} archivos correctamente. Fin."
+                )
+                
+            print("[Odoo] ¡Todos los archivos fueron subidos con éxito!")
             
         except Exception as e:
             messagebox.showerror("Error Odoo", f"Ocurrió un error al subir a Odoo:\n{e}")
